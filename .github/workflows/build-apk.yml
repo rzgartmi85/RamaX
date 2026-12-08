@@ -11,8 +11,21 @@ env:
 jobs:
   build:
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: project
     steps:
       - uses: actions/checkout@v4
+
+      - name: Unzip the project
+        working-directory: ${{ github.workspace }}
+        run: |
+          ZIP=$(find . -maxdepth 2 -name "*.zip" -not -path "./.git/*" | head -1)
+          if [ -z "$ZIP" ]; then echo "No .zip file found in the repository"; exit 1; fi
+          echo "Using $ZIP"
+          mkdir -p project
+          unzip -o "$ZIP" -d project
+          ls -la project
 
       - uses: actions/setup-node@v4
         with:
@@ -31,9 +44,8 @@ jobs:
 
       - name: Use the Ya Hakeem logo as the app icon
         run: |
-          test -d android-res || { echo "android-res folder is missing from the repo"; exit 1; }
+          test -d android-res || { echo "android-res folder is missing"; exit 1; }
           cp -r android-res/. android/app/src/main/res/
-          ls -R android/app/src/main/res | grep -E "ic_launcher" | head -30
 
       - name: Set the app name
         run: |
@@ -51,7 +63,7 @@ jobs:
         run: npx cap sync android
 
       - name: Build debug APK
-        working-directory: android
+        working-directory: project/android
         run: |
           chmod +x gradlew
           ./gradlew assembleDebug
@@ -63,4 +75,4 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: Ya-Hakeem-apk
-          path: Ya-Hakeem.apk
+          path: project/Ya-Hakeem.apk
