@@ -1,11 +1,12 @@
-name: Build APK
+name: Build Android APK
 
 on:
   push:
+    branches: [main, master]
   workflow_dispatch:
 
-permissions:
-  contents: write
+env:
+  APP_NAME: "Ya Hakeem"
 
 jobs:
   build:
@@ -13,113 +14,53 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Unpack the zip from the repo root
-        run: |
-          ZIP=$(find . -maxdepth 1 -name '*.zip' | head -n1)
-          [ -z "$ZIP" ] && { echo "No zip file in the repo root"; exit 1; }
-          rm -rf _src www && mkdir _src www
-          unzip -q "$ZIP" -d _src
-          HTML=$(find _src -type f -name 'index.html' -not -path '*/__MACOSX/*' | head -n1)
-          [ -z "$HTML" ] && HTML=$(find _src -type f -name '*.html' -not -path '*/__MACOSX/*' | head -n1)
-          [ -z "$HTML" ] && { echo "No HTML file inside the zip"; exit 1; }
-          cp -r "$(dirname "$HTML")"/. www/
-          [ "$(basename "$HTML")" != "index.html" ] && cp "$HTML" www/index.html
-          ls -la www
-
       - uses: actions/setup-node@v4
         with:
           node-version: 20
-
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
 
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: 17
 
-      - name: Create the Capacitor Android project
-        run: |
-          npm init -y
-          npm install @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6
-          npx cap init RamaX com.kids.multiplication --web-dir www
-          npx cap add android
-          npx cap sync android
-          S=android/app/src/main/res/values/strings.xml
-          sed -i 's|<string name="app_name">.*</string>|<string name="app_name">RamaX</string>|' $S
-          sed -i 's|<string name="title_activity_main">.*</string>|<string name="title_activity_main">RamaX</string>|' $S
+      - name: Install dependencies
+        run: npm install
 
-      - name: Fix Android SDK (runner SDK, licenses, platform, build-tools)
-        run: |
-          export ANDROID_HOME="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
-          export ANDROID_SDK_ROOT="$ANDROID_HOME"
-          sudo chown -R "$USER" "$ANDROID_HOME" || true
-          SDKM=$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | sort | tail -n1)
-          echo "sdkmanager: $SDKM"
-          SDK=$(grep -oP 'compileSdkVersion\s*=\s*\K[0-9]+' android/variables.gradle || echo 34)
-          echo "compileSdk = $SDK"
-          yes | "$SDKM" --sdk_root="$ANDROID_HOME" --licenses > /dev/null || true
-          "$SDKM" --sdk_root="$ANDROID_HOME" "platform-tools" "platforms;android-$SDK" "build-tools;$SDK.0.0" "build-tools;34.0.0"
-          yes | "$SDKM" --sdk_root="$ANDROID_HOME" --licenses > /dev/null || true
-          echo "sdk.dir=$ANDROID_HOME" > android/local.properties
-          echo "org.gradle.jvmargs=-Xmx3g -Dfile.encoding=UTF-8" >> android/gradle.properties
-          echo "android.useAndroidX=true" >> android/gradle.properties
-          echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
-          echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> "$GITHUB_ENV"
+      - name: Add Android platform
+        run: npx cap add android
 
-      - name: Apply icon and splash (icon.png from the zip)
+      - name: Use the Ya Hakeem logo as the app icon
         run: |
-          ICON=$(find _src -type f -iname 'icon.png' -not -path '*/__MACOSX/*' | head -n1)
-          if [ -z "$ICON" ]; then echo "No icon.png in the zip, keeping default icon"; exit 0; fi
-          pip install pillow -q || pip install --break-system-packages pillow -q
-          ICON="$ICON" python3 - <<'PY'
-          import os, glob
-          from PIL import Image, ImageDraw
-          im = Image.open(os.environ['ICON']).convert('RGB')
-          res = 'android/app/src/main/res'
-          def circle(sz):
-              m = Image.new('L', (sz * 4, sz * 4), 0)
-              ImageDraw.Draw(m).ellipse((0, 0, sz * 4 - 1, sz * 4 - 1), fill=255)
-              return m.resize((sz, sz), Image.LANCZOS)
-          for d, sz in [('mdpi', 48), ('hdpi', 72), ('xhdpi', 96), ('xxhdpi', 144), ('xxxhdpi', 192)]:
-              p = res + '/mipmap-' + d
-              if not os.path.isdir(p):
-                  continue
-              a = im.resize((sz, sz), Image.LANCZOS)
-              a.save(p + '/ic_launcher.png')
-              r = a.convert('RGBA')
-              r.putalpha(circle(sz))
-              r.save(p + '/ic_launcher_round.png')
-              r.save(p + '/ic_launcher_foreground.png')
-          os.system('rm -rf ' + res + '/mipmap-anydpi-v26')
-          for f in glob.glob(res + '/drawable*/splash.png'):
-              w, h = Image.open(f).size
-              c = Image.new('RGB', (w, h), (88, 204, 2))
-              d = int(min(w, h) * 0.5)
-              b = max(4, d // 25)
-              x, y = (w - d) // 2, (h - d) // 2
-              ImageDraw.Draw(c).ellipse((x - b, y - b, x + d + b, y + d + b), fill='white')
-              c.paste(im.resize((d, d), Image.LANCZOS), (x, y), circle(d))
-              c.save(f)
-          PY
+          test -d android-res || { echo "android-res folder is missing from the repo"; exit 1; }
+          cp -r android-res/. android/app/src/main/res/
+          ls -R android/app/src/main/res | grep -E "ic_launcher" | head -30
+
+      - name: Set the app name
+        run: |
+          cat > android/app/src/main/res/values/strings.xml <<EOF
+          <?xml version='1.0' encoding='utf-8'?>
+          <resources>
+              <string name="app_name">${APP_NAME}</string>
+              <string name="title_activity_main">${APP_NAME}</string>
+              <string name="package_name">com.yahakeem.devices</string>
+              <string name="custom_url_scheme">com.yahakeem.devices</string>
+          </resources>
+          EOF
+
+      - name: Sync web files
+        run: npx cap sync android
 
       - name: Build debug APK
         working-directory: android
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon --stacktrace
+          ./gradlew assembleDebug
 
-      - uses: actions/upload-artifact@v4
+      - name: Rename APK
+        run: cp android/app/build/outputs/apk/debug/app-debug.apk Ya-Hakeem.apk
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
         with:
-          name: multiplication-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
-
-      - name: Save multiplication.apk in the repo root
-        run: |
-          cp android/app/build/outputs/apk/debug/app-debug.apk multiplication.apk
-          git config user.name "github-actions"
-          git config user.email "github-actions@users.noreply.github.com"
-          git add multiplication.apk
-          git commit -m "Update multiplication.apk" || echo "No changes"
-          git push
+          name: Ya-Hakeem-apk
+          path: Ya-Hakeem.apk
